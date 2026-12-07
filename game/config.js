@@ -82,6 +82,12 @@ export const CONFIG = {
     low_save: { zoom: 1.45, focus: 'goalCentre' },
     low_save_left: { zoom: 1.45, focus: 'goalLeft' },
     radial_goal: { zoom: 1.08, focus: 'goalLowCentre' },
+    // P1 test (round-8 fix): camera BEHIND the away goal line, looking
+    // back up the pitch — the goal mouth left of centre, the net in front,
+    // the pitch stretching away. Only kept if the 64px test proves the
+    // keeper dive still reads; otherwise the goal frame falls back to a
+    // wide goal-phase composition (see main.js capture driver).
+    behind_goal: { zoom: 1.05, focus: 'behindGoal' },
   },
 };
 
