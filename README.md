@@ -27,7 +27,7 @@ commercial game.
 - **E** tackle (steals the ball, stuns the carrier)
 - **Q** switch between Rook and Ash
 - **Shift** sprint — it drains stamina; exhausted means no sprint until you recover
-- **P** pause · **M** mute · **H** help · **F2** director panel (moment triggers, freeze, time scale, replay scrub)
+- **P** pause · **M** mute · **H** help · **F2** director panel — dev only, needs `?dev=1` (moment triggers, freeze, time scale, replay scrub)
 
 A goal triggers 0.25x slow-motion replay from a 4-second ring buffer.
 The tutorial teaches one move at a time, gated on you actually doing the
@@ -35,14 +35,14 @@ previous one, and never repeats itself.
 
 ## What's in the screenshots
 
-1. `1-strike.jpg` — the charged strike (cover): Rook at the edge of the box, charge ring full, dotted aim arc bending to the top corner, the keeper committing the wrong way, DUSK DERBY title ribbon.
+1. `1-strike.jpg` — the charged strike (cover): Rook at the shooting spot, charge ring full, dotted aim arc to the centre of the goal, the keeper set in the mouth, 0–0, 1:28.
 2. `2-kickoff.jpg` — kickoff: the full pitch, both teams in formation, the ball on the centre spot, clock 1:30.
-3. `3-save.jpg` — the save at the other end: Sable fully stretched horizontal at the home goal, the ball a hand's width off the glove, dust in the air.
-4. `4-goal.jpg` — the goal in slow motion: the ball crossing the line, the net rippling, Ember leading 2–1, REPLAY · 0.25x badge in the corner.
+3. `3-save.jpg` — the save: Tide (Harbour keeper) gets a glove to Rook's central shot at the away goal, SAVED! banner, the ball deflecting off the keeper, 0–0, 1:28.
+4. `4-goal.jpg` — the goal in slow motion: Rook's second shot beats the keeper, GOAL! banner, Ember leading 1–0, REPLAY · 0.25x badge in the corner, camera behind the goal.
 
-All four are real renders of the game's own code in a desktop browser
-(`?shot=kickoff|strike|save|goal` stages the same states from the live
-simulation with a fixed seed).
+All four are frames from a single real simulated match (seed 20261207, one page load, one run). The in-game capture driver (`?capture=1`) freezes the live sim at kickoff, strike, save and goal; nothing is posed and no state is hand-written — clock, score and positions are the sim's own, so they agree across the four frames. The `DUSK DERBY` title ribbon is a real HUD element: it shows for the first ~3 seconds of match time (visible on kickoff, strike and save) and fades out before the goal.
+
+Dev tools: the F2 director panel is gated behind `?dev=1` and off by default. Its `triggerGoal`/`triggerSave` hooks hand-write state for debugging; they are never called by the `?capture=1` driver, and the submitted frames come only from the real sim. The `__dusk.setBall`/`setClock` playtest helpers are likewise dev-only (`?dev=1`) and never called by the capture driver.
 
 ## Run it
 
