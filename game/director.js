@@ -1,7 +1,8 @@
 // Dusk Derby director (F2): a live panel for staging moments, freezing
 // the sim, changing time scale, and scrubbing the 4-second replay buffer.
-// It is a debug and capture tool, not gameplay: it never writes match
-// state directly, only calls the hooks the boot code hands it.
+// Dev-only: the boot code only opens it with ?dev=1 (off by default in the
+// shipped build). It is a debug and capture tool, not gameplay: it never
+// writes match state directly, only calls the hooks the boot code hands it.
 export function createDirector(panel, hooks) {
   panel.innerHTML = `
     <h2>Director <span class="dim">F2 to hide</span></h2>
