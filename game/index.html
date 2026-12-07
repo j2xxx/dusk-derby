@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dusk Derby — 3v3 arcade soccer</title>
+<link rel="stylesheet" href="./style.css">
+</head>
+<body>
+<canvas id="game" aria-label="Dusk Derby: 3v3 arcade soccer. Move with WASD, hold left mouse to charge a shot, Space to pass."></canvas>
+<p id="status" role="status" aria-live="polite"></p>
+
+<div id="menu" class="overlay">
+  <div class="panel">
+    <h1>DUSK DERBY</h1>
+    <p class="tagline">3v3 arcade soccer under the floodlights</p>
+    <p class="versus"><span class="home">Ember FC</span> vs <span class="away">Harbour City</span></p>
+    <p class="rules">First to 3 goals, or most goals in 90 seconds. A draw goes to penalties.</p>
+    <div class="keys">
+      <div><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> move</div>
+      <div><kbd>Mouse</kbd> aim · hold <kbd>Left click</kbd> charge shot</div>
+      <div><kbd>Space</kbd> pass</div>
+      <div><kbd>E</kbd> tackle</div>
+      <div><kbd>Q</kbd> switch player</div>
+      <div><kbd>Shift</kbd> sprint</div>
+      <div><kbd>P</kbd> pause · <kbd>M</kbd> mute · <kbd>H</kbd> help</div>
+    </div>
+    <button id="startBtn" autofocus>Start match</button>
+    <p class="hint">A ghost match plays behind this menu — press Start to take over Rook, #9.</p>
+  </div>
+</div>
+
+<div id="pause" class="overlay hidden">
+  <div class="panel">
+    <h1>PAUSED</h1>
+    <p class="rules">Take a breath. The floodlights will wait.</p>
+    <button id="resumeBtn">Resume (P)</button>
+    <button id="restartBtn" class="ghost">Restart match</button>
+  </div>
+</div>
+
+<div id="fulltime" class="overlay hidden">
+  <div class="panel">
+    <h1 id="ftTitle">FULL TIME</h1>
+    <p id="ftScore" class="versus"></p>
+    <p id="ftText" class="rules"></p>
+    <button id="againBtn">Play again (R)</button>
+  </div>
+</div>
+
+<div id="tutorial" aria-live="polite"></div>
+
+<div id="director" class="hidden" aria-label="Director panel"></div>
+
+<button id="muteBtn" aria-label="Toggle sound">SOUND (M)</button>
+
+<script type="module" src="./main.js"></script>
+</body>
+</html>
