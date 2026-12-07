@@ -37,6 +37,11 @@ export function presetFocus(preset, match) {
     case 'goalLeft':
       // The home goal, for the mirrored save at the other end.
       return { x: 0, y: P.h / 2 };
+    case 'behindGoal':
+      // Behind the AWAY goal line, looking back up the pitch: the goal
+      // mouth sits left of centre, the net in front, the pitch stretching
+      // away to the left. P1 test — see config.js.
+      return { x: P.w + 150, y: P.h / 2 };
     case 'goalLow':
       return { x: goal.x - 140, y: goal.y + 60 };
     case 'ball':
