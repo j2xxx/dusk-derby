@@ -70,6 +70,13 @@ const CHARGE_SECONDS = 0.8;
 
 const params = new URLSearchParams(window.location.search);
 const shot = params.get('shot');
+const captureAll = params.get('capture') === '1';
+// Capture mode: ?shot=<moment> seeks to that moment in a REAL match, or
+// ?capture=1 plays one real match and freezes at each moment in turn.
+// The old stageShot() hand-wrote score/clock/positions/keeper-dive; it is
+// deleted (round-8 fix). Every frame now comes from the live simulation.
+const captureMode = Boolean(shot) || captureAll;
+const devMode = params.get('dev') === '1'; // F2 director panel: dev only, off by default
 const seedParam = Number.parseInt(params.get('seed') ?? '', 10);
 const seed = Number.isInteger(seedParam) ? seedParam : 20261207;
 
@@ -129,6 +136,7 @@ let replayScrubAge = 0;
 let accumulator = 0;
 let last = performance.now();
 let shotReady = false;
+window.__moment = null; // the capture moment the sim is frozen at, if any
 const eventLog = []; // last 200 physics events, for the automated playtest
 
 // --- penalties controller (only live while phase === 'penalties') ---
@@ -175,7 +183,7 @@ function nearBallCarrier() {
   return dist(c.x, c.y, carrier.x, carrier.y) < 120;
 }
 function renderTutorial() {
-  if (shot) {
+  if (captureMode) {
     tutorialEl.innerHTML = '';
     return;
   }
@@ -633,11 +641,19 @@ function frame(now) {
   last = now;
   resize();
 
+  // Capture driver: the autopilot plays the controlled striker through
+  // the input object, before the frame polls its edges.
+  if (captureMode) driveAutopilot();
+
   // Discrete edge actions, read once a frame.
   if (actionPressed(input, 'pause')) togglePause();
   if (actionPressed(input, 'mute')) toggleMute();
   if (actionPressed(input, 'help')) ui.helpAlpha = ui.helpAlpha > 0.5 ? 0 : 1;
-  if (actionPressed(input, 'director')) {
+  // The director panel is a dev tool: F2 only opens it with ?dev=1. Its
+  // triggerGoal/triggerSave hooks hand-write state, so they must never be
+  // reachable in the shipped build; the capture driver (?capture=1) never
+  // calls them.
+  if (devMode && actionPressed(input, 'director')) {
     directorEl.classList.toggle('hidden');
     if (!directorEl.classList.contains('hidden')) director.update(snapshotState());
   }
@@ -690,19 +706,24 @@ function frame(now) {
   const scaled = frozen || paused ? 0 : dtReal * timescale;
   accumulator += scaled;
   let steps = 0;
-  // A staged shot (?shot=) is a still: the sim stays frozen so the frame
-  // is identical on every load. Live play steps normally.
-  while (!shot && accumulator >= STEP && steps < 8) {
+  // The sim steps whenever it is not frozen or paused. In capture mode the
+  // driver freezes the sim at a real moment (see fireMoment); a frozen
+  // still is identical on every load because the state is not advancing.
+  while (accumulator >= STEP && steps < 8) {
     fixedStep(STEP);
     accumulator -= STEP;
     steps += 1;
   }
   if (steps === 8) accumulator = 0; // drop the backlog after a long stall
 
-  // Camera: presets for staged shots, follow for live play.
-  if (!shot) updateAim();
+  // Capture driver: freeze at a real moment the sim just reached.
+  if (capture && !captureFrozen) checkMoments();
+
+  // Camera: a frozen capture moment holds its preset; otherwise follow
+  // live play (menu, penalties, or the ball/controlled blend).
+  if (!frozen) updateAim();
   let focus;
-  if (shot) {
+  if (captureFrozen) {
     focus = presetFocus(CONFIG.camera[camera.preset], match);
   } else if (match.phase === 'menu') {
     setPreset(camera, 'wide_kickoff');
@@ -736,10 +757,6 @@ function frame(now) {
   renderTutorial();
   if (!directorEl.classList.contains('hidden')) director.update(snapshotState());
 
-  if (shot && !shotReady) {
-    shotReady = true;
-    window.__shotReady = true;
-  }
   endFrame(input, dtReal);
 }
 
@@ -836,134 +853,193 @@ input.onAction = (action) => {
   if (action === 'confirm' && match.phase === 'menu') startMatch();
 };
 
-// --- shot staging: deterministic moments from the real sim ---
-function stageShot(name) {
-  match.score.home = 0;
-  match.score.away = 0;
-  match.clock = CONFIG.match.durationSeconds;
-  match.elapsed = 42;
-  match.winner = null;
-  menuEl.classList.add('hidden');
-  ui.helpAlpha = 0;
-  if (name === 'kickoff') {
-    resetKickoff(match, null);
-    match.phase = 'kickoff';
-    match.clock = 90;
-    setPreset(camera, 'wide_kickoff');
-    camera.x = CONFIG.pitch.w / 2;
-    camera.y = CONFIG.pitch.h / 2;
-    camera.zoom = CONFIG.camera.wide_kickoff.zoom;
-  } else if (name === 'strike') {
-    resetKickoff(match, null);
-    match.phase = 'play';
-    match.score.home = 1;
-    match.score.away = 1;
-    match.clock = 58;
-    const striker = playerById('home-striker');
-    striker.x = CONFIG.pitch.w - 168;
-    striker.y = CONFIG.pitch.h / 2 + 44;
-    striker.dirX = 1;
-    striker.dirY = -0.3;
-    match.ball.x = striker.x + 24;
-    match.ball.y = striker.y - 8;
-    match.ball.owner = striker.id;
-    striker.hasBall = true;
-    ui.controlledId = striker.id;
-    ui.charge = 1;
-    charging = true;
-    aimWorld = { x: CONFIG.pitch.w + 10, y: CONFIG.pitch.h / 2 - 84 };
-    ui.aim = aimWorld;
-    // The keeper commits the wrong way: diving low to the near post.
-    const keeper = playerById('away-keeper');
-    keeper.x = CONFIG.pitch.w - 30;
-    keeper.y = CONFIG.pitch.h / 2 + 52;
-    keeper.diving = 0.42;
-    keeper.diveX = CONFIG.pitch.w - 8;
-    keeper.diveY = CONFIG.pitch.h / 2 + 88;
-    const mid = playerById('home-mid');
-    mid.x = CONFIG.pitch.w - 290;
-    mid.y = CONFIG.pitch.h / 2 + 150;
-    // Keep the away mid in frame now the goal mouth is centred: the old
-    // formation spot falls off the left edge at this zoom.
-    const awayMid = playerById('away-mid');
-    awayMid.x = CONFIG.pitch.w - 310;
-    awayMid.y = CONFIG.pitch.h / 2 - 140;
-    setPreset(camera, 'tight_strike');
-    camera.zoom = CONFIG.camera.tight_strike.zoom;
-  } else if (name === 'save') {
-    resetKickoff(match, null);
-    match.phase = 'play';
-    match.score.home = 1;
-    match.score.away = 1;
-    match.clock = 47;
-    // Mirrored to the HOME goal: Sable saves at the left end, diving up to
-    // the top corner, while Finn (away) watches from the box. The old save
-    // was the same goal, same side and same dive as the goal frame; this
-    // one is the other goal, the other keeper, the other story.
-    const keeper = playerById('home-keeper');
-    keeper.x = 26;
-    keeper.y = CONFIG.pitch.h / 2 - 58;
-    keeper.diving = 0.5;
-    keeper.diveX = 6;
-    keeper.diveY = CONFIG.pitch.h / 2 - 96;
-    // The ball, a hand's width off the glove, still travelling.
-    match.ball.x = 62;
-    match.ball.y = CONFIG.pitch.h / 2 - 92;
-    match.ball.z = 14;
-    match.ball.vx = -520;
-    match.ball.vy = -60;
-    match.ball.owner = null;
-    dust(keeper.x, keeper.y + 10, 10);
-    dust(keeper.x - 20, keeper.y - 20, 12, 'rgba(255,255,255,0.9)'); // kicked-up turf, bright against the green
-    const striker = playerById('away-striker');
-    striker.x = 190;
-    striker.y = CONFIG.pitch.h / 2 + 30;
-    const mid = playerById('away-mid');
-    mid.x = 283;
-    mid.y = CONFIG.pitch.h / 2 + 150;
-    setPreset(camera, 'low_save_left');
-    camera.zoom = CONFIG.camera.low_save_left.zoom;
-  } else if (name === 'goal') {
-    resetKickoff(match, null);
-    match.phase = 'goal';
-    match.phaseTimer = 99; // hold the celebration frame for the capture
-    match.score.home = 2;
-    match.score.away = 1;
-    match.clock = 12;
-    // The ball has just crossed the line into the top corner; the net ripples.
-    match.ball.x = CONFIG.pitch.w + 18;
-    match.ball.y = CONFIG.pitch.h / 2 - 74;
-    match.ball.z = 10;
-    match.ball.vx = 260;
-    match.ball.vy = -40;
-    match.ball.owner = null;
-    ui.netRipple = { side: 'away', amount: 1 };
-    ui.crowdCheer = 1;
-    ui.slowmo = true;
-    // No GOAL! banner here: the ball in the net, the net ripple, the 2–1
-    // score and the replay badge carry this frame on their own.
-    const keeper = playerById('away-keeper');
-    keeper.x = CONFIG.pitch.w - 24;
-    keeper.y = CONFIG.pitch.h / 2 + 40;
-    keeper.diving = 0.3;
-    keeper.diveX = CONFIG.pitch.w - 4;
-    keeper.diveY = CONFIG.pitch.h / 2 + 80;
-    const striker = playerById('home-striker');
-    striker.x = CONFIG.pitch.w - 190;
-    striker.y = CONFIG.pitch.h / 2 - 40;
-    confetti(CONFIG.pitch.w, CONFIG.pitch.h / 2 - 60, 30);
-    setPreset(camera, 'radial_goal');
-    camera.zoom = CONFIG.camera.radial_goal.zoom;
-  }
-  // Snap the camera to the preset focus immediately: no drift in the still.
-  const focus = presetFocus(CONFIG.camera[camera.preset], match);
+// --- capture driver: real-sim moments for the round-8 resubmission ---
+// ?shot=<moment> seeks to that moment in a REAL match; ?capture=1 plays
+// one real match and freezes at each moment in turn. The driver only
+// touches the input object (held keys, mouse position/button) — the same
+// interface a human player uses — and the sim does the rest. NOTHING here
+// writes score, clock, positions or keeper state: every frame is the live
+// simulation's own state. The old stageShot() that hand-wrote those fields
+// is deleted; the ?shot= URLs are kept (same names) but now seek into the
+// real sim instead of posing a still.
+const capture = captureMode
+  ? {
+      targets: new Set(shot ? [shot] : ['kickoff', 'strike', 'save', 'goal']),
+      moments: {},
+      done: false,
+      shotsTaken: 0,
+    }
+  : null;
+let captureFrozen = false;
+
+function snapCamera(name) {
+  setPreset(camera, name);
+  const focus = presetFocus(CONFIG.camera[name], match);
   camera.x = focus.x;
   camera.y = focus.y;
+  camera.zoom = CONFIG.camera[name].zoom;
+  camera.targetZoom = CONFIG.camera[name].zoom;
+}
+
+function fireMoment(name, preset) {
+  if (!capture || !capture.targets.has(name) || capture.moments[name]) return false;
+  capture.moments[name] = {
+    clock: match.clock,
+    elapsed: match.elapsed,
+    score: { ...match.score },
+  };
+  snapCamera(preset);
+  frozen = true;
+  captureFrozen = true;
+  window.__moment = name;
+  if (shot) {
+    shotReady = true;
+    window.__shotReady = true;
+  }
+  return true;
+}
+
+// Freeze at a real moment the sim just reached. Only target moments fire.
+function checkMoments() {
+  if (!capture) return;
+  // Kickoff: the whistle has just blown, 0-0, 1:30, whole pitch.
+  if (match.phase === 'kickoff') {
+    fireMoment('kickoff', 'wide_kickoff');
+    return;
+  }
+  if (match.phase !== 'play' && match.phase !== 'goal') return;
+  // Strike: the controlled striker holds the ball in range at full charge.
+  if (
+    match.phase === 'play' &&
+    ui.charge >= 0.99 &&
+    match.ball.owner === ui.controlledId &&
+    dist(controlled().x, controlled().y, CONFIG.pitch.w, CONFIG.pitch.h / 2) <= 320
+  ) {
+    fireMoment('strike', 'tight_strike');
+    return;
+  }
+  // Save: a keeper just got a glove to a fast ball. The 'save' event is
+  // the ground truth — the keeper intercepts the ball whether or not it
+  // is mid-dive (a tracking keeper standing in the shot's path also
+  // saves, with diving == 0; requiring diving > 0 made the moment never
+  // fire across five seeds even though 1-3 saves happened per match).
+  if (match.phase === 'play') {
+    for (let i = eventLog.length - 1; i >= 0; i--) {
+      const ev = eventLog[i];
+      if (ev.type !== 'save') continue;
+      if (match.elapsed - ev.t > 0.5) break;
+      const keeper = playerById(ev.player);
+      if (keeper) {
+        // The away save uses the wider, lower radial_goal preset, not the
+        // tight low_save: the strike already uses tight_strike on the same
+        // goal mouth at nearly the same zoom, and at 64px the two frames
+        // were the closest pair. radial_goal holds the same goal but
+        // wider/lower (bottom crowd strip in frame), so the save reads as
+        // its own composition, not the strike again.
+        fireMoment('save', keeper.team === 'home' ? 'low_save_left' : 'radial_goal');
+        return;
+      }
+      break;
+    }
+  }
+  // Goal: our goal at the away end, slow-mo running, ball in the net.
+  // (An away goal does not fire: the match plays on and the driver waits
+  // for one of ours.)
+  if (match.phase === 'goal' && match.goalScorer === 'home') {
+    fireMoment('goal', 'behind_goal');
+  }
+}
+
+// The autopilot: a deterministic policy over live match state. It only
+// touches the input object — the same interface a human player uses.
+function driveAutopilot() {
+  if (!capture || frozen || paused) return;
+  if (match.phase !== 'play') return;
+  const c = controlled();
+  if (!c) return;
+  const ball = match.ball;
+  const goal = { x: CONFIG.pitch.w, y: CONFIG.pitch.h / 2 };
+  const held = input.held;
+  // Recompute from live state every frame; stale keys are dropped.
+  for (const k of ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ShiftLeft']) held.delete(k);
+  const setMove = (tx, ty) => {
+    const dx = tx - c.x;
+    const dy = ty - c.y;
+    if (dx > 12) held.add('KeyD');
+    else if (dx < -12) held.add('KeyA');
+    if (dy > 12) held.add('KeyS');
+    else if (dy < -12) held.add('KeyW');
+  };
+  const aimScreen = (wx, wy) => {
+    const t = viewTransform(camera, vw, vh);
+    input.mouseX = wx * t.scale + t.tx;
+    input.mouseY = wy * t.sy + t.ty;
+  };
+  if (ball.owner === c.id) {
+    // Anchor policy: dribble to a shooting spot ~240px from the away goal
+    // and charge there. The previous two policies both stalled: standing
+    // still to charge let the defender's body push the striker out of
+    // range, and dribbling at the goal line pinned him at the pitch edge
+    // with a defender glued at 34px (separation > 70 never held). The
+    // anchor counters the defender's push, so the 0.8s charge completes.
+    const dGoal = dist(c.x, c.y, goal.x, goal.y);
+    const anchor = { x: goal.x - 240, y: goal.y };
+    const foe = match.players
+      .filter((p) => p.team !== c.team)
+      .reduce((best, p) => (dist(p.x, p.y, c.x, c.y) < dist(best.x, best.y, c.x, c.y) ? p : best));
+    const foeDist = dist(foe.x, foe.y, c.x, c.y);
+    const dribbleTo = (tx, ty) => {
+      if (foeDist < 90) {
+        const px = -(foe.y - c.y) / Math.max(1, foeDist);
+        const py = (foe.x - c.x) / Math.max(1, foeDist);
+        const side = px * (goal.x - c.x) + py * (goal.y - c.y) >= 0 ? 1 : -1;
+        tx = c.x + (tx - c.x) * 0.5 + px * side * 120;
+        ty = c.y + (ty - c.y) * 0.5 + py * side * 120;
+      }
+      setMove(tx, ty);
+    };
+    if (dGoal > 280) {
+      dribbleTo(anchor.x, anchor.y);
+      held.add('ShiftLeft');
+      input.mouseDown = false;
+    } else {
+      // At the anchor: hold position against the defender's push and charge.
+      dribbleTo(anchor.x, anchor.y);
+      const central = capture.shotsTaken === 0;
+      const aimX = CONFIG.pitch.w + 10;
+      const aimY = central ? CONFIG.pitch.h / 2 : CONFIG.pitch.h / 2 - 84;
+      aimScreen(aimX, aimY);
+      input.mouseDown = true;
+      if (ui.charge >= 0.99) {
+        if (!capture.moments.strike && capture.targets.has('strike')) {
+          // Hold at full charge: the strike moment freezes first. The
+          // release happens after the capture resumes (below).
+          return;
+        }
+        input.mouseDown = false;
+        input.mouseReleased = true;
+        capture.shotsTaken += 1;
+      }
+    }
+  } else if (ball.owner) {
+    // Someone else has it: chase the carrier, tackle when close.
+    const carrier = playerById(ball.owner);
+    if (carrier) {
+      setMove(ball.x + ball.vx * 0.2, ball.y + ball.vy * 0.2);
+      if (dist(c.x, c.y, carrier.x, carrier.y) < 60) bufferPress(input, 'tackle');
+    }
+  } else {
+    // Loose ball: chase it.
+    setMove(ball.x + ball.vx * 0.2, ball.y + ball.vy * 0.2);
+  }
 }
 
 // --- boot ---
-if (shot) {
-  stageShot(shot);
+if (captureMode) {
+  // Capture mode: a real match from the whistle, driven by the autopilot.
+  // Hide the help overlay the way a player would (H), then start.
+  input.pressed.add('KeyH');
+  startMatch();
 } else {
   resetKickoff(match, null);
   match.phase = 'menu';
@@ -971,6 +1047,7 @@ if (shot) {
 }
 resize();
 requestAnimationFrame(frame);
+
 
 // A small handle for the automated playtest: drive the real game, not a mock.
 window.__dusk = {
@@ -988,6 +1065,7 @@ window.__dusk = {
     charge: ui.charge,
   }),
   setBall(x, y, vx = 0, vy = 0) {
+    if (!devMode) return; // dev-only (?dev=1): hand-writes ball state
     match.ball.owner = null;
     const owner = match.players.find((p) => p.hasBall);
     if (owner) owner.hasBall = false;
@@ -997,10 +1075,21 @@ window.__dusk = {
     match.ball.vy = vy;
   },
   setClock(s) {
+    if (!devMode) return; // dev-only (?dev=1): hand-writes the clock
     match.clock = s;
   },
   /** The last physics events (kick, save, block, goal, …) for the playtest. */
   events: eventLog,
+  /** Capture driver (round-8 fix): which moments fired, and resume after one. */
+  moments: () =>
+    capture
+      ? { ...capture.moments, current: window.__moment ?? null, done: capture.done }
+      : { current: null, done: false },
+  resume() {
+    frozen = false;
+    captureFrozen = false;
+    window.__moment = null;
+  },
   /** Screen pixels for a world point (aim the mouse with real coordinates). */
   screenFor(x, y) {
     const t = viewTransform(camera, vw, vh);
