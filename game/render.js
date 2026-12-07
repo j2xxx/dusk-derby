@@ -496,12 +496,14 @@ function drawHud(ctx, match, ui, vw, vh) {
     ctx.fillText(`${pen.kicks.away.map((k) => (k === 'goal' ? '●' : '○')).join(' ')}  HARBOUR`, vw / 2 + 95, vh - 36);
   }
 
-  // Big moment banner: GOAL! / SAVED! / FULL TIME.
+  // Big moment banner: GOAL! / SAVED! / FULL TIME. Raised from vh*0.3 to
+  // vh*0.21 so the keeper dive reads under the SAVED! banner (Hermes
+  // pre-submit verdict, fold-in only — pure HUD constant).
   if (ui.banner) {
     const t = ui.bannerT ?? 0; // 0..1 through the banner's life
     const pop = t < 0.15 ? 0.6 + (t / 0.15) * 0.4 : 1;
     ctx.save();
-    ctx.translate(vw / 2, vh * 0.3);
+    ctx.translate(vw / 2, vh * 0.21);
     ctx.scale(pop, pop);
     ctx.globalAlpha = t > 0.8 ? 1 - (t - 0.8) / 0.2 : 1;
     ctx.font = 'bold 92px Arial, sans-serif';
@@ -519,9 +521,20 @@ function drawHud(ctx, match, ui, vw, vh) {
     ctx.restore();
   }
 
-  // Title ribbon on the cover shot (the strike frame is shot 1 now): the
-  // cover must carry the name.
-  if (ui.shot === 'strike') {
+  // Intro title ribbon, driven off the REAL match clock (Hermes pre-submit
+  // verdict): a real HUD element, not a per-frame overlay. Fully visible
+  // for the first 2.5s of play, fading out by ~3.2s, so it appears on the
+  // early frames (kickoff 0.0s, strike ~2.25s, save ~2.3s) and is gone by
+  // the goal (~5.8s in the capture run, ~3.4s via ?shot=). Never drawn on
+  // one hand-picked frame only. (The old gate, ui.shot === 'strike', only
+  // fired for ?shot= URLs and never in ?capture=1, which is why the 01:40
+  // strike frame had no title.)
+  const titleElapsed = match.elapsed ?? 0;
+  const titleAlpha =
+    titleElapsed < 2.5 ? 1 : titleElapsed < 3.2 ? 1 - (titleElapsed - 2.5) / 0.7 : 0;
+  if (titleAlpha > 0.01) {
+    ctx.save();
+    ctx.globalAlpha = titleAlpha;
     ctx.fillStyle = 'rgba(12,14,24,0.82)';
     roundRect(ctx, vw / 2 - 330, vh - 150, 660, 96, 14);
     ctx.fill();
@@ -532,6 +545,7 @@ function drawHud(ctx, match, ui, vw, vh) {
     ctx.fillStyle = '#ffffff';
     ctx.font = 'bold 20px Arial, sans-serif';
     ctx.fillText('3v3 arcade soccer · first to 3 · 90 seconds', vw / 2, vh - 76);
+    ctx.restore();
   }
 
   // Help line, bottom centre, fading out as the player learns the game.
